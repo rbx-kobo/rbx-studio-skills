@@ -9,7 +9,7 @@ Test UI in both landscape and portrait orientations on a device, capturing scree
    - `Sensor` → Both orientations supported, proceed.
    - `Portrait` → Portrait only, skip landscape.
 
-3. If no device is active, pick the latest `Phone` (highest generation number) from the device list. Switch via `execute_luau`.
+3. **Read the starting state** — run the "Before the first device switch" read in SKILL.md "Before and after a UI test" and keep the result. Follow its "At every device switch" check for each switch in this workflow. If no device is active, pick the latest `Phone` (highest generation number) from the device list. Switch via `execute_luau`. Orientation only works on phones and tablets: if the user asked for a desktop, console, or VR device, tell them it has no portrait mode and stop. If a device is already active, check its form first with `svc:GetDeviceInfoAsync(svc:GetDeviceAsync()).DeviceForm`; if it isn't `Enum.DeviceForm.Phone` or `Enum.DeviceForm.Tablet`, tell the user and offer to switch to a phone.
 
 4. **Capture both orientations:**
 
@@ -46,10 +46,11 @@ Orientation Test: <Device Name>
 
 7. Report any visual differences with fix suggestions.
 
-8. **Revert to landscape** — call `SetOrientationAsync(Enum.ScreenOrientation.LandscapeLeft)`, then `StopSimulationAsync()`. Tell the user: "Orientation reset to landscape."
+8. **Restore** — follow "After the test" in SKILL.md "Before and after a UI test", and tell the user what it says. Orientation is kept across `SetDeviceAsync` and `StopSimulationAsync`, so if the original device isn't a phone or tablet, its step 1 sets back the orientation the test phone opened in, while the test phone is still active; otherwise the next phone or tablet would open in portrait.
 
 ## Key facts
 
+- `SetOrientationAsync` errors unless the active device is a phone or tablet — activate the device first
 - `SetOrientationAsync` does NOT clear resolution/DPI overrides
 - `Camera.ViewportSize` axes swap in portrait: X < Y
 - `GetResolutionAsync()` always returns landscape-canonical values — don't assert it matches ViewportSize

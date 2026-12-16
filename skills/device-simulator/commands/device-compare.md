@@ -17,11 +17,13 @@ Compare UI across multiple devices by cycling through each one, taking screensho
    - **Low-end:** lowest resolution in the entire list
    - If user named specific devices, use those instead.
 
-4. **For each device:** switch via `execute_luau`, `task.wait(0.2)`, then `screen_capture`. Analyze visually.
+4. **Read the starting state** — run the "Before the first device switch" read in SKILL.md "Before and after a UI test" and keep the result. Follow its "At every device switch" check for each switch in this workflow.
 
-5. **If issues found, get precise positions** — use the viewport coordinate query from SKILL.md "Getting accurate annotation coordinates" section. Report elements that overflow the viewport with exact pixel values.
+5. **For each device:** switch via `execute_luau`, `task.wait(0.2)`, then `screen_capture`. Analyze visually.
 
-6. **Report to user** — summary table:
+6. **If issues found, get precise positions** — use the viewport coordinate query from SKILL.md "Getting accurate element positions" section. Report elements that overflow the viewport with exact pixel values.
+
+7. **Report to user** — summary table:
 
 ```
 | Device          | Resolution | Viewport   | Issues                    |
@@ -32,12 +34,12 @@ Compare UI across multiple devices by cycling through each one, taking screensho
 | <Low-end>       | ...       | ...        | ...                       |
 ```
 
-7. Describe each issue found with a fix suggestion.
-8. **Revert to default** — call `StopSimulationAsync()` via `execute_luau`. Tell the user: "Studio reset to default viewport."
+8. Describe each issue found with a fix suggestion.
+9. **Restore** — follow "After the test" in SKILL.md "Before and after a UI test", and tell the user what it says.
 
 ## Important
 
 - Device list is dynamic — always read it fresh, pick by DeviceForm + resolution
 - `SetDeviceAsync` clears resolution/DPI overrides but `SetScalingModeAsync` **persists** across switches
 - Default orientation is **Landscape** for all devices
-- See SKILL.md for full workflow details, Luau code snippets, and annotation coordinate reference
+- See SKILL.md for full workflow details, Luau code snippets, and element position reference

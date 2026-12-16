@@ -20,14 +20,12 @@ No simulation ("default")
   │
   ├── SetDeviceAsync(id) ──→ Device active (viewport = device resolution)
   │                              │
-  │                              ├── SetOrientationAsync() ──→ viewport rotates
+  │                              ├── SetOrientationAsync() ──→ viewport rotates (phone or tablet only)
   │                              ├── SetResolutionAsync() ──→ override device resolution
   │                              ├── SetPixelDensityAsync() ──→ override DPI
   │                              └── SetScalingModeAsync() ──→ change how viewport fits in Studio
   │
-  ├── SetDeviceAsync("default") or StopSimulationAsync() ──→ back to no simulation
-  │
-  └── SetOrientationAsync() ──→ stored, applied when a device is activated later
+  └── SetDeviceAsync("default") or StopSimulationAsync() ──→ back to no simulation
 ```
 
 ## Device presets vs overrides
@@ -115,12 +113,12 @@ if not ok then warn(err) end
 | `SetDeviceAsync(id)` | — | `"default"` stops sim. **Clears resolution + DPI overrides.** |
 | `GetDeviceAsync()` | `string` | Active ID or `"default"` |
 | `StopSimulationAsync()` | — | Stop simulation (recommended over `SetDeviceAsync("default")`) |
-| `SetOrientationAsync(ori)` | — | See enum values below. Can call before device is active (pre-set). |
+| `SetOrientationAsync(ori)` | — | See enum values below. **Requires an active phone or tablet** (errors with no device, or on desktop, console, and VR devices). |
 | `GetOrientationAsync()` | `Enum.ScreenOrientation` | |
 | `SetResolutionAsync(w, h)` | — | 1–7680 × 1–4320. Landscape-canonical: w = longer dimension. **Requires active device.** |
 | `GetResolutionAsync()` | `Vector2` | **Requires active device** (errors if no device active). |
 | `SetPixelDensityAsync(dpi)` | — | 72–10000. Controls widget physical size, NOT Camera.ViewportSize. **Requires active device.** |
-| `GetPixelDensityAsync()` | `number` | **Requires active device.** |
+| `GetPixelDensityAsync()` | `number` | **Requires active device.** Same unit as `SetPixelDensityAsync`: a preset reads `PixelDensity / ResolutionScale` from `GetDeviceInfoAsync` (iPhone 17 Pro: 460 / 3 ≈ 153.3). |
 | `SetScalingModeAsync(mode)` | — | See enum values below. **Requires active device. Persists across SetDeviceAsync.** |
 | `GetScalingModeAsync()` | `Enum.DeviceSimulatorScalingMode` | **Requires active device.** |
 | `CreateDeviceAsync(config)` | `string` | Returns DeviceId = Name. See config below. |
@@ -265,14 +263,14 @@ end)
 ## Call ordering
 
 ```
-SetOrientationAsync  → anytime (pre-set semantic, stored for next activation)
 SetDeviceAsync       → anytime (activates device, clears resolution + DPI overrides)
+SetOrientationAsync  → REQUIRES an active phone or tablet (errors otherwise)
 SetResolutionAsync   → REQUIRES active device (errors otherwise)
 SetPixelDensityAsync → REQUIRES active device (errors otherwise)
 SetScalingModeAsync  → REQUIRES active device (persists independently, never auto-cleared)
 ```
 
-**Recommended sequence:** `SetOrientationAsync` → `SetDeviceAsync` → `SetResolutionAsync` (if needed)
+**Recommended sequence:** `SetDeviceAsync` → `SetOrientationAsync` (phone or tablet only) → `SetResolutionAsync` (if needed)
 
 ---
 
@@ -295,13 +293,14 @@ SetScalingModeAsync  → REQUIRES active device (persists independently, never a
 3. **Device IDs are dynamic** — always `GetDeviceListAsync()` + search by name. Never hardcode.
 4. **`task.wait(0.2)` after any setter** — viewport updates are async.
 5. **Getters require active device too** — `GetResolutionAsync`, `GetPixelDensityAsync`, `GetScalingModeAsync` all error when no device active.
-6. **PlayServer blocks all setters** — `SetDeviceAsync`, `StopSimulationAsync`, `SetOrientationAsync`, `SetResolutionAsync`, `SetPixelDensityAsync`, `SetScalingModeAsync` all error. Getters and CRUD on non-active devices are not affected. Work in Edit mode and PlayClient.
+6. **PlayServer blocks all setters** — `SetDeviceAsync`, `StopSimulationAsync`, `SetOrientationAsync`, `SetResolutionAsync`, `SetPixelDensityAsync`, `SetScalingModeAsync` all error. Getters and CRUD on non-active devices are not affected. Work in Edit mode and PlayClient (`execute_luau` with `datamodel_type = "Edit"` or `"Client"`).
 7. **Resolution + DPI overrides are session-level** — not persisted, cleared on `SetDeviceAsync`.
 8. **ScalingMode persists** — never auto-cleared by anything, not even `SetDeviceAsync`.
 9. **Built-in presets are immutable** — `UpdateDeviceAsync`/`RemoveDeviceAsync` only work on custom devices.
 10. **Resolution is landscape-canonical** — `SetResolutionAsync(w, h)`: w = longer dimension, h = shorter, regardless of current orientation.
 11. **DPI controls widget size, not viewport** — `SetPixelDensityAsync` changes the physical size of the viewport widget on your monitor, NOT `Camera.ViewportSize`. Only visible in `ScaleToPhysicalSize` mode.
 12. **Camera.ViewportSize ≠ GetResolutionAsync()** — ViewportSize is affected by orientation, scaling mode, and safe area. Use `GetDeviceAsync()` for deterministic verification.
+13. **Orientation is phone and tablet only** — `SetOrientationAsync` errors when no device is active and on desktop, console, and VR devices. Activate the device first.
 
 ---
 
@@ -322,5 +321,104 @@ end
 |-------|-------|-----|
 | "service not enabled" | API not available | Tell user to check their Studio build |
 | "no active device" | Called setter/getter without activating a device | Call `SetDeviceAsync` first |
+| "orientation can only be set on mobile (phone or tablet) devices" | `SetOrientationAsync` with no device, or on a desktop, console, or VR device | Activate a phone or tablet first; skip orientation tests for other devices |
 | setter error in play mode | Called from PlayServer context | Set device before entering play, or switch to PlayClient tab |
 | "default" is not a valid device | Tried `GetDeviceInfoAsync("default")` | Check `GetDeviceAsync() ~= "default"` before calling |
+
+---
+
+## Performance Simulator
+
+The Device Simulator toolbar's **Performance** pill simulates two things for the active device. If the pill isn't on the toolbar, this Studio doesn't have the Performance Simulator enabled.
+
+- **Graphics** — the graphics quality level (1–21, or Automatic), set separately for editing (**Edit quality**) and for playtests (**Play quality**). *Selected device* uses the level that device typically runs at for both; *Manual* pins the levels.
+- **Memory** — how much memory the device leaves for the experience, from its RAM (*Device RAM*) and how much other apps use (*Background*: Low, Mid, High). The only thing this changes is **how much content streaming keeps around the player**, so it only has an effect on a **StreamingEnabled** place, in **Play**, on the **Client**. It does not change Studio's process memory, texture resolution, frame rate, or CPU/GPU speed.
+
+Settings are stored on the user's machine and kept across places and Studio restarts, so always restore what you changed.
+
+### Graphics quality: `settings().Rendering` (fallback when the controls API is unavailable)
+
+```lua
+local rendering = settings().Rendering
+print(rendering.EditQualityLevel, rendering.QualityLevel) -- Edit quality, Play quality
+rendering.EditQualityLevel = Enum.QualityLevel.Level04      -- Edit quality: Automatic, or Level01–Level21
+rendering.QualityLevel = Enum.QualityLevel.Level04          -- Play quality
+```
+
+- `EditQualityLevel` is the Edit quality and `QualityLevel` is the Play quality. The Performance pill picks a write up within about a second: Graphics switches to Manual, and the other level stays as it is. If the toolbar is closed, this opens it (except for a `QualityLevel` write of Automatic or of the in-experience menu's level, which is just taken as the new baseline); a toolbar the user has hidden stays hidden.
+- While the simulator follows quality (toolbar open, with a device active or Graphics on Manual), writing `QualityLevel` to Automatic, or to the level of the in-experience menu's current graphics step, is treated as the menu's own change and put back. Read the value again after about a second. `Values["graphics-play-quality"]` is the level playtests run at, which is not `QualityLevel` while that is Automatic.
+- On a Studio version with one shared level (no `graphics-play-quality` in `Values`, below), writing either field changes both.
+- **Never write `UserSettings().GameSettings`** (`SavedQualityLevel`, the in-experience menu's graphics step) — it can't be written from the Assistant. Reading it may also be blocked, so read it in `pcall`.
+- Setting quality this way lands on Manual (except with the toolbar open, no device and Graphics on *Selected device*, where the simulator doesn't follow quality). To return to *Selected device*, use `SetSimulatorControlAsync("Performance", "graphics-mode", "Selected device")` (below), or ask the user to pick it on the pill.
+
+### Simulator controls: `GetSimulatorStateAsync` / `SetSimulatorControlAsync`
+
+These read and set a toolbar simulator (here `"Performance"`) through the same path as the toolbar panel, with the same validation, side effects and saved settings. Only the Assistant can call them (not the command bar or plugins). **They may not exist or be enabled in the user's Studio yet** — always call them in `pcall` and fall back (see errors below).
+
+Both are **ephemeral APIs**: a call can print a warning starting with `StudioDeviceSimulatorService.<Method> is an ephemeral API.` to Output. That warning is expected, so don't report it as an error. Never write these calls into the user's scripts or plugins.
+
+| Method | Returns | Notes |
+|--------|---------|-------|
+| `GetSimulatorStateAsync(simulatorName)` | `table` | Current state (see below). |
+| `SetSimulatorControlAsync(simulatorName, controlId, value)` | — | Same as changing that control in the panel. Works in `"Edit"` and `"Client"`; errors in `"Server"` and `"Standalone"`. |
+
+```lua
+local svc = game:GetService("StudioDeviceSimulatorService")
+local ok, state = pcall(function() return svc:GetSimulatorStateAsync("Performance") end)
+-- state = {
+--     Label = "Q13 - 4 GB",                                  -- the pill text
+--     Values = { ["graphics-mode"] = "Manual", ["graphics-quality"] = "13", ["graphics-play-quality"] = "13",
+--                ["memory-mode"] = "Manual", ["memory-tier"] = "4 GB", ["memory-load"] = "Low" },
+--     Options = { ["memory-tier"] = { "2 GB", "3 GB", "4 GB", "6 GB", "8 GB", "12 GB" } }, -- only narrowed controls
+--     DisabledControls = {},                                   -- only controls disabled right now
+--     -- With memory Not simulated, Label is just "Q13" and memory-tier / memory-load are in DisabledControls.
+-- }
+```
+
+**Performance controls** (all values are strings):
+
+| controlId | Values |
+|-----------|--------|
+| `graphics-mode` | `"Selected device"`, `"Manual"` |
+| `graphics-quality` | Edit quality: `"Automatic"`, `"1"` … `"21"` (setting it switches Graphics to Manual) |
+| `graphics-play-quality` | Play quality, same values (setting it switches Graphics to Manual). Not in `Values` on a Studio version with one shared level; there `graphics-quality` is that level. |
+| `memory-mode` | `"Selected device"`, `"Manual"`, `"Not simulated"` |
+| `memory-tier` | One of `state.Options["memory-tier"]` — the tiers the active device's platform has (e.g. `"2 GB"` … `"12 GB"` on phones, `"8 GB"` … `"16 GB"` on Xbox). Setting it switches Memory to Manual. |
+| `memory-load` | `"Low"`, `"Mid"`, `"High"` (most free memory → least) |
+
+Rules (disabling and masking need a current Studio version):
+- **Activate a device first** (`SetDeviceAsync`). With no device and the toolbar open, memory can't be simulated: its controls are in `DisabledControls` and setting them errors. With no device and the toolbar closed, the values are stored but have no effect until a device is active.
+- **Set `memory-mode` before `memory-tier` and `memory-load`.** While memory is Not simulated, tier and load are disabled, and changing them errors on current Studio versions. `Values["memory-tier"]` then shows the nearest tier the active device offers, which may not be the stored one.
+- Pick `memory-tier` from `state.Options["memory-tier"]`. A tier another platform has (e.g. `"16 GB"` on a phone) is not an error: it is moved to the nearest tier this device has, so read `Values["memory-tier"]` after setting. A value no platform has errors. Switching to a device whose platform lacks the pinned tier moves Memory back to Selected device (Output explains why).
+- Don't parse `Label` — read `Values`.
+- No `memory-*` keys in `Values` → memory simulation isn't available in this Studio; only graphics can be simulated.
+
+### Measuring the memory effect (Play, Client datamodel)
+
+```lua
+local stream = game:GetService("Stats"):FindFirstChild("Received Stream Data", true)
+if not stream then return "no streaming stats: not on the Play client, or the place isn't StreamingEnabled" end
+return string.format("GCDistance=%d regions  CurrentRadius=%d studs  NumRegions=%d",
+    stream.GCDistance:GetValue(), stream.CurrentRadius:GetValue(), stream.NumRegions:GetValue())
+```
+
+- One region = 64 studs. `GCDistance` is how far content is kept — memory simulation lowers it. `CurrentRadius` is how far content is fully streamed in right now. `CurrentRadius ≈ GCDistance × 64` means the memory limit is what stops streaming.
+- Compare at the **same spot** under different settings. After a change, the radius grows about one ring every ~2s (and the server still has to send the content); a smaller budget often only shows once the player moves.
+- No change can be a normal result, but only say the place fits the device's budget if the character moved through the area under both settings; otherwise report "no effect observed at this spot".
+- `game:GetService("Stats"):GetTotalMemoryUsageMb()` is Studio's own memory and is **not** affected by the simulation.
+
+### Errors
+
+| Error | Cause | Fix |
+|-------|-------|-----|
+| `GetSimulatorStateAsync is not a valid member` / "...is not yet enabled" | This Studio can't set simulators from Luau yet | Use `settings().Rendering` for graphics; ask the user to set Memory on the Performance pill, then measure |
+| "simulator not found: Performance" / "simulator controls are not available" | This Studio doesn't have the Performance Simulator (no pill either) | Graphics only, through `settings().Rendering`; memory can't be simulated |
+| "device simulator not available" (older Studio: "device emulator not available") | No place is open in that datamodel | Run in `"Edit"` or `"Client"` with a place open |
+| "cannot change simulator controls in current game state" | Called from the `"Server"` or `"Standalone"` datamodel | Use `"Edit"` or `"Client"` |
+| "...device RAM cannot be changed while memory is not simulated" / "...background load cannot be changed while memory is not simulated" | Tier/load set while `memory-mode` is Not simulated | Set `memory-mode` to `"Manual"` first |
+| "...memory cannot be simulated for this device" | No device is active while the toolbar is open, or the device has no platform with memory tiers | `SetDeviceAsync` first, or pick another device |
+| "...device RAM is not one of the offered options" | The tier was this computer's RAM (offered only with no device) | Pick a tier from `Options["memory-tier"]` with a device active |
+| "...must match a Dropdown option" | Value isn't one of the control's options | Use the values above / `state.Options` |
+| "...expects a string" | A number or boolean was passed (e.g. `4` instead of `"4"`) | Pass every Performance value as a string |
+| "...has no control with Id ..." | Wrong `controlId` | Use the ids in the table above |
+| "the request was cancelled" | Studio is shutting down | Stop; don't retry |

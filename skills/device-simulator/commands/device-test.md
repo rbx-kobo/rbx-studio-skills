@@ -16,15 +16,17 @@ Test UI on a specific device using the Studio Device Simulator.
    - "VR" / "Quest" → match "Quest" or "Meta"
    - If no match, **ask the user**
 
-4. **Switch device** via `execute_luau` (see SKILL.md code snippet). Always `task.wait(0.2)` after.
+4. **Read the starting state** — run the "Before the first device switch" read in SKILL.md "Before and after a UI test" and keep the result. Follow its "At every device switch" check for each switch in this workflow.
 
-5. **Take screenshot** via `screen_capture` MCP tool. Analyze visually for: clipping, overlap, text truncation, missing elements, buttons too small to tap.
+5. **Switch device** via `execute_luau` (see SKILL.md code snippet). Always `task.wait(0.2)` after.
 
-6. **If issues found, get precise positions** — use the viewport coordinate query from SKILL.md "Getting accurate annotation coordinates" section. Report element positions that overflow the viewport.
+6. **Take screenshot** via `screen_capture` MCP tool. Analyze visually for: clipping, overlap, text truncation, missing elements, buttons too small to tap.
 
-7. Check `get_console_output` for errors.
+7. **If issues found, get precise positions** — use the viewport coordinate query from SKILL.md "Getting accurate element positions" section. Report element positions that overflow the viewport.
 
-8. **Report to user:**
+8. Check `get_console_output` for errors.
+
+9. **Report to user:**
 
 ```
 Device: <name> (<width>x<height>)
@@ -37,7 +39,7 @@ Observations:
 
 If issues were found, include fix suggestions.
 
-9. **Revert to default** — call `StopSimulationAsync()` via `execute_luau`. Tell the user: "Studio reset to default viewport."
+10. **Restore** — follow "After the test" in SKILL.md "Before and after a UI test", and tell the user what it says.
 
 ## Defaults
 

@@ -69,7 +69,7 @@ A granted scope is permission to call the API, not consent for a particular acti
 1. **`…Scope '<scope>' has not been granted…`**: off, misspelled, or not offered. If it's in the scope list, ask for it (step 3).
 2. **HTTP 403 or 401 from the endpoint.** The tool's text always suggests granting a scope; don't take that at face value. Probe the endpoint's scopes first:
    - **Probe fails:** ask for the missing scope.
-   - **Probe passes:** the endpoint doesn't accept the MCP token. The user can't fix this in MCP Permissions, so don't ask again. Explain it, then use a Studio tool (`execute_luau`, `inspect_instance`, `search_game_tree`) or point them to the Creator Dashboard. These bodies all mean the token was refused, not that a scope is missing:
+   - **Probe passes:** the endpoint doesn't accept the MCP token. The user can't fix this in MCP Permissions, so don't ask again. If the docs give another endpoint for the same data, call that one. Otherwise explain it, then use a Studio tool (`execute_luau`, `inspect_instance`, `search_game_tree`) or point them to the Creator Dashboard. These bodies all mean the token was refused, not that a scope is missing:
      - `{"code":7,"message":"Failed to retrieve Authentication information."}`
      - `{"error":"INSUFFICIENT_SCOPE",…}` from a data store endpoint
      - `{"errors":[{"code":0,"message":"Scope must be configured to allow all resources."}]}`
@@ -91,4 +91,4 @@ Permission settings are the user's choice:
 - Don't try other APIs, endpoints, domains or execution contexts to get the effect of something the user *blocked*.
 - If the user declines, accept it.
 
-Using a Studio tool after an endpoint refuses a *granted* scope is fine; the user didn't block it.
+Using a Studio tool, or another documented endpoint whose scopes are granted, after an endpoint refuses a *granted* scope is fine; the user didn't block it.

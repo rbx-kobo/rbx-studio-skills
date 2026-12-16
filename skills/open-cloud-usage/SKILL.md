@@ -13,16 +13,23 @@ Call Open Cloud with `open_cloud_invoke`, never from Luau scripts. Studio authen
 - `endpoint`: the path under `https://apis.roblox.com`, including any query string, for example `/cloud/v2/universes/123`. Full URLs aren't accepted.
 - `body`: a JSON-encoded string. Omit it for `GET` and `DELETE`.
 - `scopes`: the scopes the endpoint requires, for example `["universe:read"]`. Optional, but it gives a precise error when one isn't enabled.
-- `files`: local files for `multipart/form-data` endpoints, such as game passes, developer products, thumbnails, and assets. Put the other form fields in `body` as a JSON object. See the tool description for limits.
+- `bodyEncoding`: `"multipart"` when the endpoint's `**Request Body:**` line says `multipart/form-data`.
+- `files`: local files to upload. Put the other form fields in `body` as a JSON object. See the tool description for limits.
 
 Example: `open_cloud_invoke(method: "GET", endpoint: "/cloud/v2/universes/123", scopes: ["universe:read"])`
 
+**Creator's user ID:** `execute_luau` with `return game:GetService("StudioService"):GetUserId()`. For a group-owned place, use `game.CreatorId`.
+
 **Data stores:** don't use Open Cloud for these; it refuses the MCP token. Use `DataStoreService` through `execute_luau`; see `rbx-permissions` for what it needs. **Memory stores and cross-server messages** (`POST /cloud/v2/universes/<id>:publishMessage`) work over Open Cloud.
+
+**Listing the creator's own assets:** `search_asset` with `scope: "user"` (or `"group"` for a group-owned place), the `assetType`, `maxResults: 20`, and an empty `query`. It returns at most 20. For images, also search `"Decal"`.
 
 ## Finding endpoints
 
-Fetch https://create.roblox.com/docs/cloud/llms.txt with `http_get`, then the feature pages it links to. They end in `.md`; `http_get` only accepts `.md` docs URLs. Each endpoint lists its scopes on a `**Scopes:**` line.
+Fetch https://create.roblox.com/docs/cloud/llms.txt with `http_get`, then the feature pages it links to. They end in `.md`; `http_get` only accepts `.md` docs URLs. Each endpoint lists its scopes on a `**Scopes:**` line and its body type on a `**Request Body:**` line. Before calling an endpoint, read its section and the feature page's introduction.
 
+- Fields marked *Output only* can't be set; their description says where to change them.
+- On a list endpoint, follow `nextPageToken` until it's empty.
 - Check the endpoint's `**Server:**` line. `open_cloud_invoke` only calls `https://apis.roblox.com`, so an endpoint on another domain can't be reached, even with its scope granted. A 404 with an empty message means the path isn't served there.
 - Some calls return an **operation**, for example asset and thumbnail uploads. Poll the operation endpoint the docs give until it's done.
 - If a request body isn't documented, the server names missing fields one at a time ("The field X is required"). Add them and retry.
@@ -48,6 +55,8 @@ Before calling an endpoint, use the `rbx-permissions` skill. It covers probing w
 - **`…Scope '<scope>' has not been granted…`**: the scope is off or misspelled. Ask for the exact toggle (see `rbx-permissions`), retry after the user confirms, and don't work around it.
 - **HTTP 403**: probe the endpoint's scopes first.
   - **Probe fails:** ask for the missing scope.
-  - **Probe passes:** the endpoint doesn't accept the MCP token, whatever the tool's error text suggests. The user can't fix it, so use a Studio tool or point them to the Creator Dashboard. `rbx-permissions` lists the response bodies that mean this.
+  - **Probe passes:** the endpoint doesn't accept the MCP token, whatever the tool's error text suggests. The user can't fix it. If the docs give another endpoint for the same data, call that one; otherwise use a Studio tool or point them to the Creator Dashboard. `rbx-permissions` lists the response bodies that mean this.
+- **HTTP 415, or a 404 with an empty body, from a `multipart/form-data` endpoint**: it got JSON. Resend with `bodyEncoding: "multipart"`.
 - **HTTP 401**: retry once, because each call gets a fresh token. If it fails again, treat it like a 403 with the probe passing.
+- **HTTP 429**: wait before retrying, longer after each 429. After a few, stop and tell the user.
 - **File not in an approved upload directory**: ask the user to approve the directory. Don't copy or move the file to get around it.

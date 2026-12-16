@@ -1,6 +1,6 @@
 ---
 name: device-simulator-lua
-description: Control the Studio Device Simulator to test UI across device form factors. Use when switching devices, testing orientations, running multi-device comparisons, or verifying UI layout via MCP tools (execute_luau + screen_capture).
+description: Control the Studio Device Simulator to test UI across device form factors and to simulate a device's graphics quality and memory. Use when switching devices, testing orientations, running multi-device comparisons, verifying UI layout, or checking how a place looks and streams on a low-end or low-memory device (graphics quality, device RAM, streaming) via MCP tools (execute_luau + screen_capture).
 ---
 
 # Device Simulator Skill
@@ -8,13 +8,15 @@ description: Control the Studio Device Simulator to test UI across device form f
 ## When to Use
 
 - User asks to test UI on a device, switch devices, change orientation, compare devices, or verify layout
-- Keywords: `device simulator`, `emulate`, `iPhone`, `iPad`, `Xbox`, `Quest`, `mobile`, `portrait`, `landscape`, `StudioDeviceSimulatorService`
+- User asks how the place looks or streams on a low-end / low-memory device, or wants to set graphics quality or simulate a device's RAM
+- Keywords: `device simulator`, `emulate`, `iPhone`, `iPad`, `Xbox`, `Quest`, `mobile`, `portrait`, `landscape`, `StudioDeviceSimulatorService`, `Performance Simulator`, `graphics quality`, `QualityLevel`, `memory`, `RAM`, `low-end device`, `streaming`
 
 ## Tips
 
 - **Start with `/device-test` on iPhone** to get a quick first look, then expand to `/device-compare` if you need multi-device coverage.
 - **Portrait is where bugs hide** — most UI is built landscape-first. Run `/device-orientation` to catch portrait-specific issues.
 - **Play mode shows the real UI** — many places create UI dynamically at runtime. If `/device-test` in Edit mode shows almost nothing, use `/device-playtest` to see the actual in-game layout.
+- **Memory only shows up in Play on a StreamingEnabled place** — it limits how much content streaming keeps, nothing else. Use `/device-performance` and measure it on the Client.
 
 ## Commands
 
@@ -24,6 +26,7 @@ description: Control the Studio Device Simulator to test UI across device form f
 | `/device-compare` | Compare UI across multiple devices side by side |
 | `/device-orientation` | Test portrait vs landscape |
 | `/device-playtest` | Test in-game UI with Play mode |
+| `/device-performance` | Simulate a device's graphics quality and memory, and measure what streams in during Play |
 
 ---
 
@@ -31,13 +34,15 @@ description: Control the Studio Device Simulator to test UI across device form f
 
 The agent uses three MCP tools in sequence:
 
-1. **`execute_luau`** — call DeviceSimulatorService API (switch device, orientation, resolution)
+1. **`execute_luau`** — call DeviceSimulatorService API (switch device, orientation, resolution, performance)
 2. **`screen_capture`** — take screenshot, analyze with vision to find UI issues
 3. **`get_console_output`** — check for runtime errors/warnings
 
 Screenshots are the primary verification method. The agent looks at them and reports what it sees — clipping, overlap, truncated text, missing elements.
 
-**Key constraint:** `execute_luau` runs in the **Edit DataModel** — it cannot access `PlayerGui` or live `AbsolutePosition`/`Size` during Play mode. Use `screen_capture` for play mode verification.
+**Datamodels:** every `execute_luau` call takes a `datamodel_type`.
+- **Not playing:** `"Edit"`. StarterGui is here; there is no `PlayerGui`.
+- **During a playtest:** the Edit datamodel is not available. Use **`"Client"`** for what the player sees — `Players.LocalPlayer.PlayerGui`, live `AbsolutePosition`/`AbsoluteSize`, streaming stats. Use `"Server"` only for server-side inspection: **all StudioDeviceSimulatorService setters error there.**
 
 **Multi-Studio:** If multiple instances are open, call `list_roblox_studios` + `set_active_studio` once at the start.
 
@@ -109,7 +114,7 @@ This tells the agent:
 
 ### Fuzzy Term → Device
 
-**Device list is dynamic — always read it fresh via `GetDeviceListAsync()` + `GetDeviceInfoAsync()`.** The table below is a fallback guide for name matching. If a newer device is in the list (e.g., iPhone 15 Pro), prefer it over older ones.
+**Device list is dynamic — always read it fresh via `GetDeviceListAsync()` + `GetDeviceInfoAsync()`.** The table below is a fallback guide for name matching. If a newer device is in the list (e.g., a newer iPhone), prefer it over older ones.
 
 | User says | How to pick | Example |
 |-----------|------------|---------|
@@ -118,14 +123,14 @@ This tells the agent:
 | "Xbox" / "console" | Match "Xbox" in name | Xbox One |
 | "PlayStation" / "PS" | Match "PS" in name, highest number | PS5 > PS4 |
 | "VR" / "Quest" / "headset" | Match "Quest" or "Meta", highest number | Meta Quest 3 > Meta Quest 2 |
-| "laptop" / "desktop" / "PC" | Match "Laptop" or "Average" in name | Average Laptop |
+| "laptop" / "desktop" / "PC" | Match "Laptop" or "Average" in name | Average Windows, Average MacBook |
 | "handheld" / "Steam Deck" | Match "Handheld" in name | Generic Handheld HD 720 |
 | "small screen" / "worst case" | Lowest resolution in the entire list | (oldest/smallest device) |
 | "large screen" / "best case" | Highest resolution in the entire list | (largest device) |
 
 **How to pick the "latest" device:** When multiple devices match (e.g., 5 iPhones), pick the one with the **highest generation number in the name** (e.g., "17" > "16" > "14"). This is the most reliable proxy for "newest" since the device list has no release date field. If two devices have the same generation (e.g., "iPhone 16" vs "iPhone 16 Pro"), prefer the "Pro" variant.
 
-**No preset match?** If the user gave an exact resolution (e.g. "1440x900"), use `CreateDeviceAsync` to create a custom device — see API_SPEC.md. If the user gave a vague description, ask before guessing.
+**No preset match?** If the user gave an exact resolution (e.g. "1440x900"), use `CreateDeviceAsync` to create a custom device — see API_spec.md. If the user gave a vague description, ask before guessing.
 
 ### Device-specific UI characteristics
 
@@ -145,19 +150,82 @@ Use these when reporting findings — e.g., "On Xbox, the timer text is only 8% 
 
 ### Defaults
 
-- **Orientation:** Always Landscape. Only Portrait if user explicitly asks.
+- **Orientation:** Always Landscape. Only Portrait if user explicitly asks. Orientation only applies to phones and tablets — `SetOrientationAsync` errors on other devices and when no device is active.
 - **Device lookup:** name match → fuzzy match → resolution match → create custom via `CreateDeviceAsync` (last resort)
 
-### End state after testing
+### Before and after a UI test
 
-| Command | What to do after |
-|---------|-----------------|
-| `/device-test` | **Revert to default** via `StopSimulationAsync()` |
-| `/device-compare` | **Revert to default** via `StopSimulationAsync()` |
-| `/device-orientation` | **Revert to landscape** via `SetOrientationAsync(LandscapeLeft)`, then `StopSimulationAsync()` |
-| `/device-playtest` | Stop play mode, then **revert to default** via `StopSimulationAsync()` |
+`/device-test`, `/device-compare`, `/device-orientation` and `/device-playtest` put Studio back the way it was. Switching devices can change three things the user set:
+- **Graphics quality:** while Graphics is *Selected device*, each device sets its own level, and going back to no device can leave Edit and Play quality and the in-experience graphics step at Automatic instead of the user's own levels.
+- **Memory:** while Memory is *Manual*, switching to a device that doesn't offer that Device RAM sets Memory to *Selected device*, and switching back doesn't undo it.
+- **Orientation:** it is one setting shared by all phones and tablets, kept across `SetDeviceAsync` and `StopSimulationAsync`, so a Portrait set on a test phone comes back on the next phone or tablet. On other devices and with no device, `GetOrientationAsync` returns a landscape value, not that setting.
 
-Always tell the user: "Studio reset to default viewport."
+`/device-performance` restores in its own step 9.
+
+**Before the first device switch** (`"Edit"`), read and keep the result:
+
+```lua
+local svc = game:GetService("StudioDeviceSimulatorService")
+local rendering = settings().Rendering
+local device = svc:GetDeviceAsync()
+local lines = {
+    "Device: " .. device,
+    "EditQualityLevel: " .. tostring(rendering.EditQualityLevel),
+    "QualityLevel: " .. tostring(rendering.QualityLevel),
+}
+local savedOk, saved = pcall(function() return UserSettings():GetService("UserGameSettings").SavedQualityLevel end)
+table.insert(lines, "SavedQualityLevel: " .. (savedOk and tostring(saved) or "unreadable"))
+if device ~= "default" then
+    local info = svc:GetDeviceInfoAsync(device)
+    table.insert(lines, "DeviceForm: " .. tostring(info.DeviceForm))
+    table.insert(lines, "Resolution: " .. tostring(svc:GetResolutionAsync()) .. " (preset " .. info.Width .. ", " .. info.Height .. ")")
+    table.insert(lines, string.format("PixelDensity: %.1f (preset %.1f)", svc:GetPixelDensityAsync(), info.PixelDensity / info.ResolutionScale))
+    if info.DeviceForm == Enum.DeviceForm.Phone or info.DeviceForm == Enum.DeviceForm.Tablet then
+        table.insert(lines, "Orientation: " .. tostring(svc:GetOrientationAsync()))
+    end
+end
+local ok, state = pcall(function() return svc:GetSimulatorStateAsync("Performance") end)
+if ok then
+    table.insert(lines, "graphics-mode: " .. tostring(state.Values["graphics-mode"]))
+    if state.Values["memory-mode"] then
+        local isMasked = table.find(state.DisabledControls or {}, "memory-mode") ~= nil
+        if device == "default" then
+            table.insert(lines, "Toolbar: " .. (isMasked and "open" or "closed"))
+        elseif isMasked then
+            table.insert(lines, "Memory: masked, this device can't simulate memory")
+        end
+        if not isMasked then
+            table.insert(lines, "Memory: " .. tostring(state.Values["memory-mode"]) .. " | " .. tostring(state.Values["memory-tier"]) .. " | " .. tostring(state.Values["memory-load"]))
+        end
+    end
+end
+return table.concat(lines, "\n")
+```
+
+- `Toolbar: closed` → switching to a device opens the toolbar, which also turns back on any Network simulation the user had set. Tell the user before switching.
+- No `graphics-mode` line → this Studio can't read the Performance Simulator from Luau (`GetSimulatorStateAsync` errors, e.g. "is not yet enabled"). Run the rest as written; where the restore sets Memory, the user does it on the Performance pill (3).
+
+**At every device switch during the test and the restore below**, `print("ui-test: switching")` in the same `execute_luau` before `SetDeviceAsync`, then call `get_console_output` and look only at the lines after the **last** `ui-test: switching`. Among those lines, keep the first one this test produces of the form "Performance Simulator: <tier> of RAM isn't available on "<device>", so Memory is now set to <tier> …" (worded in Studio's language). It means the user's Memory was *Manual* at the **first** tier in that line, and Memory is now *Selected device*. This also covers starts where the Memory values above are hidden (`Toolbar: open`, `Memory: masked`). Lines before that marker come from earlier switches or earlier sessions; ignore them. Check after each switch: Output can drop older lines. `StopSimulationAsync` doesn't need a marker.
+
+If the start read has no `Orientation:` line (no device, or not a phone or tablet), then after the **first** switch onto a phone or tablet, read `GetOrientationAsync()` before setting anything and keep it: that is the user's stored orientation.
+
+**After the test** (`"Edit"`, after stopping Play), each call in `pcall`:
+
+1. **Before leaving the test device:**
+   - **Orientation**, if the start read had no `Orientation:` line and the test called `SetOrientationAsync`: set the stored orientation you kept back with `SetOrientationAsync` while a phone or tablet is active. `SetOrientationAsync` errors on other devices, so if the test ended on one, switch to a phone or tablet first.
+   - **Memory**, if you kept an "isn't available" line and the original device is `"default"` or printed `Memory: masked`: restore it now, as in 3, on a device whose `GetSimulatorStateAsync("Performance").Options["memory-tier"]` lists that tier: the test device if it does, otherwise one that does (e.g. `Xbox One` for 8–16 GB, a Windows preset for 32 GB, a Mac preset for 24 GB; if the state can't be read, pick by these examples). Then go straight to 2. With no device, or on a device that can't simulate memory, Memory can't be set, but both keep it. Don't switch to a device that lacks the tier on the way: that sets Memory back to *Selected device*. If no device offers the tier, report it.
+2. **Device.** Original device `"default"` → `StopSimulationAsync()`. Otherwise `SetDeviceAsync(<original id>)`, `task.wait(0.2)`, then set back what differed from the preset: `SetResolutionAsync(x, y)` / `SetPixelDensityAsync(dpi)`, and, on a phone or tablet, `SetOrientationAsync(<original>)` if the orientation now differs.
+3. **Memory**, if you kept an "isn't available" line and didn't restore it in 1 (you are on the original device, which offers that tier): `SetSimulatorControlAsync("Performance", "memory-mode", "Manual")`, then `"memory-tier"` = that line's first tier. Switching devices doesn't change Background (`memory-load`), so don't write it. Read the state right after writing: `memory-mode` should be Manual and `memory-tier` that tier.
+   - If `SetSimulatorControlAsync` errors (in 1 or here), ask the user to open the Performance pill, set Memory to *Manual* and Device RAM to that tier, and wait for them to confirm. If the pill on this device doesn't list the tier or its Memory is greyed out, switch to a device that offers it (as in 1), have them set it there, and then go to the original device. The user's confirmation is the check in 4.
+4. **Check memory.** If the start printed a `Memory:` values line, read the state now: unless `memory-mode` is in `DisabledControls`, mode, tier and load should match that line. Otherwise (the values were masked at the start or are masked now), the read right after the write in 1 or 3 is the check.
+5. **Graphics.** Wait ~1s, read `EditQualityLevel`, `QualityLevel` and `SavedQualityLevel` again and compare with the start.
+   - `EditQualityLevel` or `QualityLevel` differs, no device is active now, and the start read showed `graphics-mode: Selected device` → write the start value directly (`settings().Rendering.EditQualityLevel` / `.QualityLevel`), wait ~1s and read again. With the toolbar open (it is now, even if it started closed), no device and Graphics on *Selected device*, the simulator doesn't follow quality, so the write sticks and Graphics stays *Selected device*.
+   - Any other difference, or `graphics-mode` wasn't readable → don't write: it could switch Graphics to Manual or change its stored Manual level. Report the start and current level; the user can set Editor Quality Level back in Studio Settings.
+   - `SavedQualityLevel` differs → it can't be written from the Assistant. Report it; the user can set Graphics Quality back in the in-experience Settings menu during a playtest.
+6. **If you created a device** with `CreateDeviceAsync`, it stays in the user's device list. Ask whether to keep it; if not, `RemoveDeviceAsync(<id>)` now, after 2: removing the active device stops the simulation, which can reset quality the same way.
+7. **If the toolbar was closed at the start,** it is still open. While it is open, the simulator applies the levels it has stored, so step 5 can show differences that aren't really changes. Closing the toolbar puts Edit and Play quality, the in-experience step and the Memory display back the way they were at the start. Ask the user to close it with the Device Simulator button, then read the start values again and compare: this replaces step 5's report. If the start read had no `graphics-mode` line and no device was active, you can't tell whether it was closed: don't ask them to close it (if it was open, closing it can reset quality). Say instead: "If the Device Simulator toolbar was closed before this test, close it now to put things back."
+
+Tell the user "Studio restored to how it was." only if nothing differs, including Memory and Orientation; otherwise list each difference. After `/device-performance`, say "Performance settings restored." instead, but only if step 9's re-read and graphics check match; otherwise list each difference.
 
 ### Recommended archetypes for multi-device comparison
 
@@ -175,9 +243,30 @@ Limit to ~4-5 devices unless user asks for exhaustive coverage.
 
 ---
 
+## Performance Simulator (graphics quality and memory)
+
+The toolbar's **Performance** pill simulates the active device's **graphics quality** and **memory**. Full details, control ids, and errors: `API_spec.md` → "Performance Simulator".
+
+- **Graphics:** Edit and Play quality are separate levels. Set them with `SetSimulatorControlAsync("Performance", "graphics-quality" or "graphics-play-quality", "<1–21 or Automatic>")` in `pcall`. If the controls API is unavailable, write `settings().Rendering.EditQualityLevel` (Edit) or `.QualityLevel` (Play) instead; the pill follows it as Manual, with exceptions in API_spec.md. **Never** write `UserSettings().GameSettings` — it is not writable from the Assistant (`/device-performance` only reads `SavedQualityLevel` to check its restore).
+- **Memory:** `StudioDeviceSimulatorService:SetSimulatorControlAsync("Performance", controlId, value)`. Set `memory-mode` first, then `memory-tier` (from `GetSimulatorStateAsync("Performance").Options["memory-tier"]`) and `memory-load`. Only the Assistant can call these methods, and they may not exist or be enabled in the user's Studio yet: call them in `pcall`; if they fail, ask the user to set Memory on the Performance pill, then continue measuring. They are ephemeral APIs, so an "is an ephemeral API" warning in Output after a call is expected.
+- **What memory does:** it only limits how much content streaming keeps around the player. It has an effect only on a **StreamingEnabled** place, in **Play**, read on the **Client**. It does not change Studio's memory use, textures, frame rate, or CPU. Don't tell the user it makes Studio "run like" the device.
+- **How to tell it worked:** compare `GCDistance` / `CurrentRadius` in `Stats` → "Received Stream Data" (Client datamodel) at the same spot, simulated vs not simulated. No change only means the place fits that device's budget if the character moved through the area in both runs; otherwise it is "no effect observed at this spot".
+- **Settings persist** across places and Studio restarts — read the state first and restore it at the end.
+
+### Picking a device for performance checks
+
+| User says | Device | Memory |
+|-----------|--------|--------|
+| "low-end phone" / "budget Android" / "worst case" | A budget Android `Phone`: a Galaxy A-series preset (e.g. Samsung Galaxy A06), not an S / Ultra / Pro model. Skip `IsCustom` devices. Resolution doesn't tell budget phones apart: flagships are listed at similar sizes | Manual, lowest tier in `Options["memory-tier"]`, Background High |
+| "typical phone" / "mobile" | Latest `Phone` | Selected device |
+| "console" / "Xbox" | `Xbox One` | Selected device |
+| "VR" / "Quest" | Latest Quest | Selected device |
+
+---
+
 ## API Reference
 
-**Full API documentation is in `API_SPEC.md`** (same directory). It covers: what device simulation is, the lifecycle, all methods with examples, enum values, DeviceConfiguration table, ConfigurationChanged event, state persistence, known limitations, and error handling.
+**Full API documentation is in `API_spec.md`** (same directory). It covers: what device simulation is, the lifecycle, all methods with examples, enum values, DeviceConfiguration table, ConfigurationChanged event, state persistence, known limitations, and error handling.
 
 **Quick reference for common operations:**
 
@@ -290,14 +379,17 @@ When it sees `Size:{0, 200},{0, 50}` → "always 200×50 pixels, will overflow i
 
 | Capability | Tool | Works in |
 |-----------|------|----------|
-| Switch device / orientation | `execute_luau` | Edit mode |
+| Switch device / orientation / performance | `execute_luau` | Edit, or Client during Play |
 | Take screenshot of live viewport | `screen_capture` | Edit + Play |
 | Check runtime errors | `get_console_output` | Play mode |
-| Read StarterGui structure | `execute_luau` | Edit mode |
+| Read StarterGui structure | `execute_luau` (Edit) | Edit mode |
+| Read live PlayerGui positions and sizes | `execute_luau` (Client) | Play mode |
+| Read streaming stats | `execute_luau` (Client) | Play mode, StreamingEnabled places |
 
 ### What the agent CANNOT do
 
-`execute_luau` runs in the **Edit DataModel**. It cannot access `PlayerGui`, `LocalPlayer`, or live `AbsolutePosition`/`AbsoluteSize` during Play mode. Visual verification via `screen_capture` is the primary way to check live UI.
+- Use the Edit datamodel during Play — switch `datamodel_type` to `"Client"`.
+- Change the device from the Server datamodel — setters error there.
 
 ### Screenshot checklist
 
@@ -399,7 +491,7 @@ The first line gives the viewport size (from `workspace.CurrentCamera.ViewportSi
 
 **How to report:** Include the exact overflow values in your text output, e.g., "Rank label extends to x=754, viewport width is 748 — overflows by 6px right."
 
-**Important:** AbsolutePosition is only available in Edit mode for StarterGui elements. In Play mode, use `screen_capture` + visual analysis as a fallback, or use the pre-placed verification script (see Advanced section) to get positions from console output.
+**In Play mode**, run the same query with `datamodel_type = "Client"`, replacing `game:GetService("StarterGui")` with `game:GetService("Players").LocalPlayer.PlayerGui`, and **remove the `break`** so every enabled ScreenGui is collected. In Play, `AbsolutePosition` is measured from below the top bar for **every** ScreenGui, whatever its `IgnoreGuiInset`: an element at the very top of a ScreenGui with `IgnoreGuiInset = true` reads a negative Y (e.g. -58). Add the first value `game:GetService("GuiService"):GetGuiInset()` returns (X and Y) to every element's position before comparing with the viewport. Runtime-created UI is only there. PlayerGui also holds ScreenGuis the engine adds, such as `TouchGui` (touch controls on a phone or tablet) and `Freecam`: leave those out of the report and measure the game's own ScreenGuis.
 
 ### Verification output format
 
@@ -430,7 +522,7 @@ For multi-device comparison, include a summary table:
 
 ## Advanced: Pre-placed verification script
 
-For test places where you want **programmatic** verification (not just visual), place this LocalScript in `StarterPlayerScripts`. It runs on play and prints structured data to console — the agent reads it via `get_console_output`.
+For test places where you want checks to run automatically on every playtest, place this LocalScript in `StarterPlayerScripts`. It runs on play and prints structured data to console — the agent reads it via `get_console_output`. For a one-off check, running the same logic with `execute_luau` in the Client datamodel is simpler and leaves nothing in the place.
 
 ```lua
 -- StarterPlayerScripts._DeviceVerifier (LocalScript)
